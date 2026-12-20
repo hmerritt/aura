@@ -9,6 +9,8 @@ The suite captures two 128×128 `Rgba8Unorm` frames per shader:
 
 Every frame must have luma SSIM of at least 0.985, RGB RMSE no greater than 0.030, RGB mean absolute error no greater than 0.018, no more than 2% of pixels with a channel error above 0.12, and an exact alpha channel. Failures write the current frame, baseline frame, and an amplified difference image to `target/shader-golden-failures`.
 
+The suite also compares the final full-resolution frame against the previous two-pass renderer for every shader. It uses a virtual desktop offset and mouse input with both linear and sRGB targets. The direct path must preserve the vertical flip and stay within one code value per channel to allow for sRGB rounding.
+
 ## Running the comparison on Windows
 
 Run the ignored GPU suite explicitly on Windows:
@@ -19,6 +21,12 @@ cargo test --locked renderer::golden_tests::portable_shaders_match_legacy_golden
 ```
 
 The test requests the Microsoft D3D12 fallback adapter first for stable results, then tries a hardware D3D12 adapter. It fails if neither is available.
+
+To check GPU resource reuse, run this additional test in a Windows desktop session. It uses a hidden window and exercises resolution changes, repeated reloads, resizing, shader switches and color formats.
+
+```powershell
+cargo test --locked renderer::wgpu_runtime::tests::reloads_reuse_compatible_gpu_resources -- --ignored --exact --test-threads=1
+```
 
 ## Running the comparison on macOS
 

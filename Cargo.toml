@@ -4,53 +4,54 @@ version = "1.2.0"
 edition = "2021"
 
 [dependencies]
-anyhow = "1.0"
-async-trait = "0.1"
-blake3 = "1.5"
-bytemuck = { version = "1.19", features = ["derive"] }
-dirs = "6.0"
-feed-rs = "2.3"
-gag = "1.0"
-hcl = { package = "hcl-rs", version = "0.19" }
-image = { version = "0.25", default-features = false, features = [
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+blake3 = "1.8.9"
+dirs = "7.0.0"
+feed-rs = "3.1.0"
+gag = "1.0.0"
+hcl = { package = "hcl-rs", version = "0.20.2" }
+image = { version = "0.25.10", default-features = false, features = [
     "jpeg",
     "png",
     "gif",
     "bmp",
     "webp",
 ] }
-pollster = "1.0"
-raw-window-handle = "0.6"
-rand = "0.10"
-regex = "1.10"
-reqwest = { version = "0.13", default-features = false, features = [
+rand = "0.10.5"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = [
     "rustls-no-provider",
     "gzip",
     "brotli",
     "deflate",
     "stream",
 ] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-semver = "1.0"
-tokio = { version = "1.44", features = [
+rustls = { version = "0.23.49", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = [
     "fs",
     "macros",
     "rt-multi-thread",
     "signal",
     "time",
 ] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-time = { version = "0.3", features = ["formatting"] }
-url = "2.5"
-walkdir = "2.5"
-wgpu = { version = "30.0", features = ["spirv"] }
-winit = "0.30"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
+time = { version = "0.3.55", features = ["formatting"] }
+url = "2.5.9"
+walkdir = "3.1.1"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+pollster = "1.0.3"
+raw-window-handle = "0.6.2"
+wgpu = { version = "31.0.1", features = ["spirv"] }
+winit = "0.30.13"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
@@ -68,31 +69,32 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-futures-util = "0.3"
-ksni = "0.3.5"
-libc = "0.2"
-notify-rust = { version = "4.11", default-features = false, features = ["z-with-tokio"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+futures-util = "0.3.34"
+ksni = "0.3.9"
+libc = "0.2.192"
+notify-rust = { version = "4.19.0", default-features = false, features = ["z-with-tokio"] }
+semver = "1.0.28"
+zbus = { version = "6.8.0", default-features = false, features = ["tokio", "service", "proxy"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-objc2 = "0.6.4"
+libc = "0.2.192"
+objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-service-management = "0.3.2"
-tray-icon = "0.24"
+tray-icon = "0.28.0"
 
 [dev-dependencies]
-tempfile = "3.14"
+tempfile = "3.27.0"
 
 [build-dependencies]
-embed-resource = "3.0"
-ico = "0.5"
-image = { version = "0.25", default-features = false, features = [
+embed-resource = "3.0.12"
+ico = "0.6.0"
+image = { version = "0.25.10", default-features = false, features = [
     "png",
     "bmp",
 ] }
-naga = { version = "30.0", features = ["glsl-in", "spv-out", "wgsl-in"] }
+naga = { version = "31.0.1", features = ["glsl-in", "spv-out", "wgsl-in"] }
 
 [profile.dev]
 opt-level = 0

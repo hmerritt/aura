@@ -120,12 +120,23 @@ cogl_color_out = aura_result;`;
         }
 
         update(timeSeconds, frame, mouseEnabled, width, height, mouseX, mouseY) {
-            this.set_uniform_float(this._time, 1, [timeSeconds]);
-            this.set_uniform_float(this._frame, 1, [frame]);
-            this.set_uniform_float(this._mouseEnabled, 1, [mouseEnabled ? 1 : 0]);
-            this.set_uniform_float(this._resolution, 4, [width, height, 0, 0]);
-            this.set_uniform_float(this._mouse, 4, [mouseX, mouseY, 0, 0]);
-            this.set_uniform_float(this._srgb, 1, [this._colorSpace === 'srgb' ? 1 : 0]);
+            // A new effect is created for every settings or monitor change.
+            if (frame === 0) {
+                this.set_uniform_float(this._mouseEnabled, 1, [mouseEnabled ? 1 : 0]);
+                this.set_uniform_float(this._resolution, 4, [width, height, 0, 0]);
+                this.set_uniform_float(this._srgb, 1, [this._colorSpace === 'srgb' ? 1 : 0]);
+                this._scalar = [0];
+                this._pointer = [0, 0, 0, 0];
+            }
+            this._scalar[0] = timeSeconds;
+            this.set_uniform_float(this._time, 1, this._scalar);
+            this._scalar[0] = frame;
+            this.set_uniform_float(this._frame, 1, this._scalar);
+            if (frame === 0 || mouseX !== this._pointer[0] || mouseY !== this._pointer[1]) {
+                this._pointer[0] = mouseX;
+                this._pointer[1] = mouseY;
+                this.set_uniform_float(this._mouse, 4, this._pointer);
+            }
             this.queue_repaint();
         }
     });
@@ -382,6 +393,8 @@ export default class AuraExtension extends Extension {
         });
         const internalWidth = Math.max(1, Math.round(monitor.width * shader.resolutionPercentage / 100));
         const internalHeight = Math.max(1, Math.round(monitor.height * shader.resolutionPercentage / 100));
+        const scaleX = internalWidth / Math.max(1, monitor.width);
+        const scaleY = internalHeight / Math.max(1, monitor.height);
         const intervalMs = Math.max(1, Math.round(1000 / Math.max(1, shader.targetFps)));
         this._frame = 0;
         const updateFrame = () => {
@@ -392,8 +405,6 @@ export default class AuraExtension extends Extension {
                 let mouseY = 0;
                 if (shader.mouseEnabled)
                     [mouseX, mouseY] = global.get_pointer();
-                const scaleX = internalWidth / Math.max(1, monitor.width);
-                const scaleY = internalHeight / Math.max(1, monitor.height);
                 effect.update(
                     Math.max(0, Date.now() - shader.phaseStartUnixMs) / 1000,
                     this._frame++,

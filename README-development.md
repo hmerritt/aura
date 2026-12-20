@@ -24,22 +24,9 @@ Includes an optional <code>shader</code> mode, which engages a GPU-accelerated s
 ### Prerequisites
 
 - Rust stable toolchain (`rustup`, `cargo`)
-- Rust nightly `nightly-2026-05-22-x86_64-pc-windows-msvc`
 - Windows development: MSVC toolchain/Visual Studio Build Tools (C++ build tools)
 - Linux: standard native build tools, D-Bus, Node.js, Qt 6 declarative tools, and Qt Shader Baker (`qsb`)
 - macOS: standard native build tools (`clang` and linker)
-
-```sh
-rustup toolchain install nightly-2026-05-22-x86_64-pc-windows-msvc
-```
-
-```sh
-rustup component add rustc-dev --toolchain nightly-2026-05-22-x86_64-pc-windows-msvc
-```
-
-```sh
-rustup component add rust-src --toolchain nightly-2026-05-22-x86_64-pc-windows-msvc
-```
 
 ### Commands
 
@@ -100,7 +87,8 @@ bash scripts/linux/generate-manifest.sh 1.2.3 dist dist/aura-linux-manifest
 - Windows installer packaging uses `Squirrel.Windows` in per-user scope (`%LOCALAPPDATA%`) and supports startup registration.
 - Windows Squirrel installs automatically check/download app updates in the background and expose `Check for Updates` in tray.
 - Installer details: `docs/windows-installer.md`
-- Windows shader mode: shaders are compiled at build time from `shaders/*` (excluding `shader_builder`) using rust-gpu.
+- Windows and macOS use wgpu. The build script compiles `shaders/cores/*.glsl` with Naga on stable Rust. Only [regenerating legacy shader baselines](docs/shader-goldens.md#regenerating-the-baseline) requires the pinned nightly toolchain.
+- See [shader renderer measurements](docs/renderer-performance.md) for frame times, memory use and test coverage.
 - Linux managed installs automatically check/download verified tarball updates and expose `Check for Updates` in both desktop menus.
 - Linux release and installer details: `docs/linux-installer.md`
 - Linux runtime details: `docs/linux-runtime.md`

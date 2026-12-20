@@ -86,7 +86,7 @@ struct PortableUniforms {
     time_seconds: f32,
     frame_index: f32,
     mouse_enabled: f32,
-    _padding: f32,
+    direct_height: f32,
     resolution: [f32; 4],
     mouse: [f32; 4],
 }
@@ -136,10 +136,10 @@ impl ImageMetrics {
     }
 }
 
-struct GoldenGpu {
+pub(super) struct GoldenGpu {
     _instance: wgpu::Instance,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
 }
 
 impl GoldenGpu {
@@ -210,7 +210,7 @@ impl GoldenGpu {
             time_seconds: case.time_seconds,
             frame_index: case.frame_index as f32,
             mouse_enabled: if case.mouse_enabled { 1.0 } else { 0.0 },
-            _padding: 0.0,
+            direct_height: 0.0,
             resolution: [WIDTH as f32, HEIGHT as f32, 0.0, 0.0],
             mouse: [case.mouse[0], case.mouse[1], 0.0, 0.0],
         };
@@ -325,6 +325,34 @@ impl GoldenGpu {
                 cache: None,
             });
 
+        self.capture(wgpu::TextureFormat::Rgba8Unorm, |encoder, view| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("aura-golden-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        })
+    }
+
+    pub(super) fn capture(
+        &self,
+        format: wgpu::TextureFormat,
+        draw: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+    ) -> Result<Vec<u8>> {
         let extent = wgpu::Extent3d {
             width: WIDTH,
             height: HEIGHT,
@@ -336,7 +364,8 @@ impl GoldenGpu {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            texture_binding_view_dimension: None,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -354,27 +383,7 @@ impl GoldenGpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("aura-golden-encoder"),
             });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("aura-golden-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        draw(&mut encoder, &view);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &target,
@@ -821,7 +830,11 @@ fn portable_shaders_match_legacy_goldens() -> Result<()> {
             .with_context(|| format!("failed to load golden image {}", capture.file))?
             .to_rgba8()
             .into_raw();
-        let actual = gpu.render_portable(current_shader(&capture.shader)?, case)?;
+        let shader = current_shader(&capture.shader)?;
+        let actual = gpu.render_portable(shader, case)?;
+        if case.mouse_enabled {
+            super::wgpu_runtime::check_direct_output(&gpu, shader, WIDTH, HEIGHT)?;
+        }
         let metrics = compare_images(&expected, &actual, WIDTH, HEIGHT)?;
         eprintln!("{}/{}: {}", capture.shader, capture.case, metrics.summary());
         if !metrics.passes() {

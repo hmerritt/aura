@@ -183,14 +183,12 @@ pub async fn initialize(
         runtime: runtime.clone(),
     };
     let connection = zbus::connection::Builder::session()
-        .context("failed to connect to the Linux D-Bus session")?
         .serve_at(OBJECT_PATH, service)
-        .context("failed to register the Aura D-Bus object")?
         .build()
         .await
         .context("failed to build the Aura D-Bus service connection")?;
     connection
-        .request_name_with_flags(BUS_NAME, zbus::fdo::RequestNameFlags::DoNotQueue.into())
+        .request_name_with_flags(BUS_NAME, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE)
         .await
         .map_err(|error| {
             anyhow!(
@@ -1045,14 +1043,12 @@ mod tests {
             runtime: runtime.clone(),
         };
         let connection = zbus::connection::Builder::session()
-            .unwrap()
             .serve_at(OBJECT_PATH, service)
-            .unwrap()
             .build()
             .await
             .unwrap();
         connection
-            .request_name_with_flags(BUS_NAME, zbus::fdo::RequestNameFlags::DoNotQueue.into())
+            .request_name_with_flags(BUS_NAME, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE)
             .await
             .unwrap();
         runtime.connection.set(connection.clone()).unwrap();
@@ -1113,7 +1109,7 @@ mod tests {
 
         let second = zbus::Connection::session().await.unwrap();
         let second_request = second
-            .request_name_with_flags(BUS_NAME, zbus::fdo::RequestNameFlags::DoNotQueue.into())
+            .request_name_with_flags(BUS_NAME, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE)
             .await;
         assert!(
             second_request.is_err(),

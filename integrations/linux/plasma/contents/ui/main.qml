@@ -12,6 +12,9 @@ Item {
         || Number(snapshot.leaseExpiresAtUnixMs || 0) > Date.now()
     property bool primaryScreen: !Qt.application.primaryScreen
         || root.Screen.name === Qt.application.primaryScreen.name
+    readonly property real renderScale: Math.max(1, Number(shaderState.resolutionPercentage || 100)) / 100
+    readonly property var sceneBounds: shaderState.scope === "virtual"
+        ? screensBounds() : {x: 0, y: 0, width: width, height: height}
 
     function screensBounds() {
         var screens = Qt.application.screens || []
@@ -111,16 +114,14 @@ Item {
         property real aura_mouse_enabled: root.shaderState.mouseEnabled ? 1 : 0
         property real aura_padding: 0
         property real aura_color_space_srgb: root.shaderState.colorSpace === "srgb" ? 1 : 0
-        property vector4d aura_resolution: {
-            var bounds = root.shaderState.scope === "virtual" ? root.screensBounds() : {width: root.width, height: root.height}
-            var scale = Math.max(1, Number(root.shaderState.resolutionPercentage || 100)) / 100
-            return Qt.vector4d(Math.max(1, bounds.width * scale), Math.max(1, bounds.height * scale), 0, 0)
-        }
+        property vector4d aura_resolution: Qt.vector4d(
+            Math.max(1, root.sceneBounds.width * root.renderScale),
+            Math.max(1, root.sceneBounds.height * root.renderScale), 0, 0)
         property vector4d aura_origin: {
-            var scale = Math.max(1, Number(root.shaderState.resolutionPercentage || 100)) / 100
+            var scale = root.renderScale
             if (root.shaderState.scope !== "virtual")
                 return Qt.vector4d(0, 0, root.width * scale, root.height * scale)
-            var bounds = root.screensBounds()
+            var bounds = root.sceneBounds
             return Qt.vector4d(
                 (root.Screen.virtualX - bounds.x) * scale,
                 (root.Screen.virtualY - bounds.y) * scale,
@@ -141,7 +142,7 @@ Item {
     }
 
     HoverHandler {
-        enabled: root.shaderState.mouseEnabled === true
+        enabled: shaderEffect.visible && root.shaderState.mouseEnabled === true
         onPointChanged: root.mousePosition = point.position
     }
 

@@ -52,7 +52,7 @@ layout(set = 0, binding = 0, std140) uniform AuraUniformBlock {
     float time_seconds;
     float frame_index;
     float mouse_enabled;
-    float padding;
+    float direct_height;
     vec4 resolution;
     vec4 mouse;
 } aura_uniforms;
@@ -65,11 +65,16 @@ void main() {
         aura_uniforms.time_seconds,
         aura_uniforms.frame_index,
         aura_uniforms.mouse_enabled,
-        aura_uniforms.padding,
+        0.0,
         aura_uniforms.resolution,
         aura_uniforms.mouse
     );
-    aura_output = aura_main(gl_FragCoord.xy + aura_uniforms.resolution.zw, uniforms);
+    // The scaling pass flips Y. Direct rendering must do that here, before
+    // adding the surface's offset within a multi-monitor desktop.
+    vec2 coord = gl_FragCoord.xy;
+    if (aura_uniforms.direct_height > 0.0)
+        coord.y = aura_uniforms.direct_height - coord.y;
+    aura_output = aura_main(coord + aura_uniforms.resolution.zw, uniforms);
 }
 "#;
 

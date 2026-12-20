@@ -132,9 +132,24 @@ impl MacRendererApp {
         config: ShaderConfig,
         assets: &'static ShaderAssets,
     ) -> Result<()> {
+        let monitors = selected_monitors(event_loop, config.desktop_scope);
+        if self.assets.name == assets.name
+            && self.config.color_space == config.color_space
+            && self.config.resolution == config.resolution
+            && self.monitor_signature == monitor_signature(&monitors)
+        {
+            // Only the frame interval or mouse input changed.
+            for display in &mut self.displays {
+                display.runtime.reset_animation(config.mouse_enabled);
+                display.window.set_visible(true);
+            }
+            self.next_frame_at = Instant::now();
+        } else {
+            self.rebuild(event_loop, &monitors, &config, assets)?;
+        }
         self.config = config;
         self.assets = assets;
-        self.rebuild(event_loop)
+        Ok(())
     }
 
     pub(crate) fn render_if_due(&mut self, event_loop: &ActiveEventLoop) {
@@ -143,7 +158,9 @@ impl MacRendererApp {
             let monitors = selected_monitors(event_loop, self.config.desktop_scope);
             let signature = monitor_signature(&monitors);
             if signature != self.monitor_signature {
-                if let Err(error) = self.rebuild(event_loop) {
+                if let Err(error) =
+                    self.rebuild(event_loop, &monitors, &self.config.clone(), self.assets)
+                {
                     self.fail(format!("failed to reconcile macOS displays: {error:#}"));
                     return;
                 }
@@ -190,19 +207,24 @@ impl MacRendererApp {
         let _ = self.event_tx.send(RendererEvent::Stopped);
     }
 
-    fn rebuild(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let monitors = selected_monitors(event_loop, self.config.desktop_scope);
+    fn rebuild(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        monitors: &[MonitorHandle],
+        config: &ShaderConfig,
+        assets: &'static ShaderAssets,
+    ) -> Result<()> {
         if monitors.is_empty() {
             bail!("macOS reported no displays for shader rendering");
         }
-        let new_scene = scene_rect(&monitors);
+        let new_scene = scene_rect(monitors);
         let new_displays =
-            create_display_surfaces(event_loop, &monitors, new_scene, &self.config, self.assets)?;
+            create_display_surfaces(event_loop, monitors, new_scene, config, assets)?;
         for display in self.displays.drain(..) {
             display.runtime.shutdown();
         }
         self.scene_rect = new_scene;
-        self.monitor_signature = monitor_signature(&monitors);
+        self.monitor_signature = monitor_signature(monitors);
         self.displays = new_displays;
         self.next_frame_at = Instant::now();
         Ok(())

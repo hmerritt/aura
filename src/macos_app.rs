@@ -523,13 +523,12 @@ impl MacTray {
             .context("failed to create menu bar icon")?;
 
         let proxy = proxy()?.clone();
-        MenuEvent::set_event_handler(Some(move |event| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             let _ = proxy.send_event(UserEvent::MenuEvent(event));
-        }));
+        })));
         let icon = TrayIconBuilder::new()
             .with_tooltip("Aura")
             .with_icon(icon)
-            .with_icon_as_template(false)
             .with_menu(Box::new(menu))
             .build()
             .context("failed to create macOS status item")?;
