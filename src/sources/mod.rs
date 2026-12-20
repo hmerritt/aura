@@ -7,6 +7,7 @@ use crate::config::{AuraConfig, SourceConfig};
 use crate::errors::Result;
 use anyhow::Context;
 use async_trait::async_trait;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -36,51 +37,48 @@ pub enum ImageLocation {
 
 #[derive(Debug, Clone)]
 pub struct ImageCandidate {
-    pub id: String,
+    pub id: Arc<str>,
     pub origin: Origin,
     pub location: ImageLocation,
     pub mtime: Option<SystemTime>,
-    sort_key: String,
 }
 
 impl ImageCandidate {
-    pub fn local(id: String, origin: Origin, path: PathBuf, mtime: Option<SystemTime>) -> Self {
-        let sort_key = path.to_string_lossy().into_owned();
+    pub fn local(
+        id: impl Into<Arc<str>>,
+        origin: Origin,
+        path: PathBuf,
+        mtime: Option<SystemTime>,
+    ) -> Self {
         Self {
-            id,
+            id: id.into(),
             origin,
             location: ImageLocation::Local(path),
             mtime,
-            sort_key,
         }
     }
 
     pub fn rss(
-        id: String,
+        id: impl Into<Arc<str>>,
         image_url: String,
         download_dir: PathBuf,
         mtime: Option<SystemTime>,
     ) -> Self {
         Self {
-            id,
+            id: id.into(),
             origin: Origin::Rss,
             location: ImageLocation::Rss {
-                image_url: image_url.clone(),
+                image_url,
                 download_dir,
             },
             mtime,
-            sort_key: image_url,
         }
     }
 
-    pub fn sort_key(&self) -> &str {
-        &self.sort_key
-    }
-
-    pub fn display_source(&self) -> String {
+    pub fn display_source(&self) -> Cow<'_, str> {
         match &self.location {
-            ImageLocation::Local(path) => path.display().to_string(),
-            ImageLocation::Rss { image_url, .. } => image_url.clone(),
+            ImageLocation::Local(path) => path.to_string_lossy(),
+            ImageLocation::Rss { image_url, .. } => Cow::Borrowed(image_url),
         }
     }
 
@@ -182,7 +180,7 @@ pub fn is_supported_image(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-pub fn image_id(prefix: &str, path: &Path) -> String {
+pub fn image_id(prefix: &str, path: &Path) -> Arc<str> {
     let raw = format!("{prefix}:{}", path.to_string_lossy());
-    blake3::hash(raw.as_bytes()).to_hex().to_string()
+    Arc::from(blake3::hash(raw.as_bytes()).to_hex().as_str())
 }

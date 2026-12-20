@@ -10,7 +10,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::time::sleep;
 use url::Url;
 
@@ -204,7 +205,7 @@ async fn download_image_to_cache(
         .send()
         .await
         .with_context(|| format!("failed request for {image_url}"))?;
-    let response = response
+    let mut response = response
         .error_for_status()
         .with_context(|| format!("feed image url returned non-success for {image_url}"))?;
 
@@ -220,14 +221,6 @@ async fn download_image_to_cache(
         }
     }
 
-    let bytes = response
-        .bytes()
-        .await
-        .with_context(|| format!("failed reading bytes from {image_url}"))?;
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-
     let ext = extension_from_content_type(content_type.as_deref())
         .or_else(|| extension_from_url(image_url))
         .unwrap_or_else(|| "jpg".to_string());
@@ -240,24 +233,47 @@ async fn download_image_to_cache(
         .await
         .with_context(|| format!("failed to create {}", download_dir.display()))?;
 
-    let tmp = temp_output_path(&output);
-    tokio::fs::write(&tmp, &bytes)
+    // A partial download must never match the cache lookup, even if prefetch is cancelled.
+    let (file, tmp) = tempfile::NamedTempFile::new_in(download_dir)
+        .with_context(|| {
+            format!(
+                "failed to create temporary file in {}",
+                download_dir.display()
+            )
+        })?
+        .into_parts();
+    let mut writer = BufWriter::with_capacity(128 * 1024, tokio::fs::File::from_std(file));
+    let mut received_data = false;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .with_context(|| format!("failed to write {}", tmp.display()))?;
+        .with_context(|| format!("failed reading bytes from {image_url}"))?
+    {
+        received_data |= !chunk.is_empty();
+        writer
+            .write_all(&chunk)
+            .await
+            .with_context(|| format!("failed to write {}", tmp.display()))?;
+    }
+    if !received_data {
+        return Ok(None);
+    }
+    writer
+        .flush()
+        .await
+        .with_context(|| format!("failed to flush {}", tmp.display()))?;
+    drop(writer);
 
     if let Some(existing) = find_cached_image_path_by_hash(download_dir, url_hash)? {
-        let _ = tokio::fs::remove_file(&tmp).await;
         return Ok(Some(existing));
     }
 
-    match tokio::fs::rename(&tmp, &output).await {
+    match tmp.persist_noclobber(&output) {
         Ok(()) => Ok(Some(output)),
         Err(error) => {
             if let Some(existing) = find_cached_image_path_by_hash(download_dir, url_hash)? {
-                let _ = tokio::fs::remove_file(&tmp).await;
                 Ok(Some(existing))
             } else {
-                let _ = tokio::fs::remove_file(&tmp).await;
                 Err(error).with_context(|| format!("failed to move {}", output.display()))
             }
         }
@@ -288,18 +304,6 @@ fn find_cached_image_path_by_hash(download_dir: &Path, url_hash: &str) -> Result
 
     matches.sort();
     Ok(matches.into_iter().next())
-}
-
-fn temp_output_path(output: &Path) -> PathBuf {
-    let unique = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let filename = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("rss-image");
-    output.with_file_name(format!("{filename}.tmp-{unique}"))
 }
 
 fn hash_image_url(image_url: &str) -> String {
@@ -358,6 +362,7 @@ pub(crate) mod test_support {
         pub status: u16,
         pub content_type: String,
         pub body: Vec<u8>,
+        pub declared_length: Option<usize>,
     }
 
     impl ResponseSpec {
@@ -366,6 +371,7 @@ pub(crate) mod test_support {
                 status: 200,
                 content_type: content_type.to_string(),
                 body: body.into(),
+                declared_length: None,
             }
         }
     }
@@ -477,6 +483,7 @@ pub(crate) mod test_support {
                 status: 404,
                 content_type: "text/plain".to_string(),
                 body: b"not found".to_vec(),
+                declared_length: None,
             });
 
         let status_text = match response.status {
@@ -489,7 +496,7 @@ pub(crate) mod test_support {
             response.status,
             status_text,
             response.content_type,
-            response.body.len()
+            response.declared_length.unwrap_or(response.body.len())
         );
         let _ = stream.write_all(headers.as_bytes());
         let _ = stream.write_all(&response.body);
@@ -568,6 +575,45 @@ mod tests {
         );
         assert_eq!(first.extension().and_then(|ext| ext.to_str()), Some("png"));
         assert_eq!(server.hits(image_path), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_downloads_publish_one_complete_file() {
+        let server = TestServer::start();
+        let url = server.url("/large.jpg");
+        let bytes: Vec<_> = (0..512 * 1024 + 11).map(|i| (i % 251) as u8).collect();
+        server.set_response("/large.jpg", ResponseSpec::ok("image/jpeg", bytes.clone()));
+        let tmp = tempdir().unwrap();
+        let (a, b) = tokio::join!(
+            resolve_image_path(tmp.path(), &url),
+            resolve_image_path(tmp.path(), &url),
+        );
+        let path = a.unwrap().unwrap();
+        assert_eq!(b.unwrap().unwrap(), path);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        assert_eq!(server.hits("/large.jpg"), 1);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn empty_and_interrupted_downloads_do_not_poison_cache() {
+        let server = TestServer::start();
+        let url = server.url("/partial.jpg");
+        let tmp = tempdir().unwrap();
+        server.set_response("/partial.jpg", ResponseSpec::ok("image/jpeg", Vec::new()));
+        assert!(resolve_image_path(tmp.path(), &url)
+            .await
+            .unwrap()
+            .is_none());
+        let mut interrupted = ResponseSpec::ok("image/jpeg", vec![1; 256 * 1024]);
+        interrupted.declared_length = Some(interrupted.body.len() + 1);
+        server.set_response("/partial.jpg", interrupted);
+        assert!(resolve_image_path(tmp.path(), &url).await.is_err());
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+
+        server.set_response("/partial.jpg", ResponseSpec::ok("image/jpeg", b"complete"));
+        let path = resolve_image_path(tmp.path(), &url).await.unwrap().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"complete");
     }
 
     #[tokio::test]

@@ -1,15 +1,16 @@
-use crate::sources::ImageCandidate;
+use crate::sources::{ImageCandidate, Origin};
 use crate::state::PersistedState;
 use rand::rngs::SmallRng;
 use rand::seq::SliceRandom;
 use rand::SeedableRng;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct RotationManager {
-    pool: HashMap<String, ImageCandidate>,
-    remaining: VecDeque<String>,
-    shown_current_cycle: HashSet<String>,
+    pool: HashMap<Arc<str>, ImageCandidate>,
+    remaining: VecDeque<Arc<str>>,
+    shown_current_cycle: HashSet<Arc<str>>,
     rng: SmallRng,
 }
 
@@ -30,22 +31,43 @@ impl RotationManager {
     }
 
     pub fn rebuild_pool(&mut self, candidates: Vec<ImageCandidate>) {
-        self.pool = candidates
-            .into_iter()
-            .map(|candidate| (candidate.id.clone(), candidate))
-            .collect();
+        self.update_pool(candidates, false);
+    }
+
+    pub fn refresh_local(&mut self, candidates: Vec<ImageCandidate>) {
+        self.update_pool(candidates, true);
+    }
+
+    fn update_pool(&mut self, mut candidates: Vec<ImageCandidate>, keep_remote: bool) {
+        let previous_size = self.pool.len();
+        // Keep a single allocation for each ID across the pool, queue and history.
+        for candidate in &mut candidates {
+            if let Some(existing) = self.pool.get(&candidate.id) {
+                candidate.id = existing.id.clone();
+            }
+        }
+        self.pool
+            .retain(|_, item| keep_remote && matches!(item.origin, Origin::Rss));
+        self.pool
+            .extend(candidates.into_iter().map(|item| (item.id.clone(), item)));
 
         self.remaining.retain(|id| self.pool.contains_key(id));
         self.shown_current_cycle
             .retain(|id| self.pool.contains_key(id));
 
-        let existing_remaining: HashSet<&str> = self.remaining.iter().map(|s| s.as_str()).collect();
-        let mut new_ids: Vec<String> = self
+        // Release a large library's storage after a source is removed.
+        if self.pool.len() < previous_size / 2 {
+            self.pool.shrink_to_fit();
+            self.remaining.shrink_to_fit();
+            self.shown_current_cycle.shrink_to_fit();
+        }
+
+        let existing_remaining: HashSet<_> = self.remaining.iter().collect();
+        let mut new_ids: Vec<_> = self
             .pool
             .keys()
             .filter(|id| {
-                !existing_remaining.contains(id.as_str())
-                    && !self.shown_current_cycle.contains(id.as_str())
+                !existing_remaining.contains(id) && !self.shown_current_cycle.contains(*id)
             })
             .cloned()
             .collect();
@@ -61,14 +83,12 @@ impl RotationManager {
         self.remaining = state
             .remaining_queue
             .iter()
-            .filter(|id| self.pool.contains_key(id.as_str()))
-            .cloned()
+            .filter_map(|id| self.pool.get(id).map(|candidate| candidate.id.clone()))
             .collect();
         self.shown_current_cycle = state
             .shown_ids
             .iter()
-            .filter(|id| self.pool.contains_key(id.as_str()))
-            .cloned()
+            .filter_map(|id| self.pool.get(id).map(|candidate| candidate.id.clone()))
             .collect();
 
         if self.remaining.is_empty() {
@@ -105,10 +125,6 @@ impl RotationManager {
         self.pool.len()
     }
 
-    pub fn candidates(&self) -> Vec<ImageCandidate> {
-        self.pool.values().cloned().collect()
-    }
-
     fn refill_cycle(&mut self) {
         if self.pool.is_empty() {
             self.remaining.clear();
@@ -119,10 +135,10 @@ impl RotationManager {
             self.shown_current_cycle.clear();
         }
 
-        let mut ids: Vec<String> = self
+        let mut ids: Vec<_> = self
             .pool
             .keys()
-            .filter(|id| !self.shown_current_cycle.contains(id.as_str()))
+            .filter(|id| !self.shown_current_cycle.contains(*id))
             .cloned()
             .collect();
         ids.shuffle(&mut self.rng);
@@ -143,6 +159,46 @@ mod tests {
             PathBuf::from(format!("{id}.jpg")),
             None,
         )
+    }
+
+    #[test]
+    fn local_refresh_preserves_remote_queue_and_drops_missing_files() {
+        let mut rotation = RotationManager::new();
+        rotation.rebuild_pool(vec![
+            candidate("shown"),
+            candidate("removed"),
+            candidate("kept"),
+            ImageCandidate::rss(
+                "remote",
+                "https://example.com/a.jpg".into(),
+                PathBuf::new(),
+                None,
+            ),
+        ]);
+        rotation.restore_state(&PersistedState {
+            remaining_queue: vec!["removed".into(), "remote".into(), "kept".into()],
+            shown_ids: vec!["shown".into()],
+            last_image_id: Some("shown".into()),
+        });
+
+        for _ in 0..3 {
+            rotation.refresh_local(vec![
+                candidate("shown"),
+                candidate("kept"),
+                candidate("new"),
+            ]);
+            assert_eq!(rotation.pool_size(), 4);
+            assert!(Arc::ptr_eq(
+                &rotation.remaining[1],
+                &rotation.pool["kept"].id
+            ));
+        }
+        for expected in ["remote", "kept", "new"] {
+            assert_eq!(rotation.next().unwrap().id.as_ref(), expected);
+        }
+        rotation.rebuild_pool(vec![candidate("new")]);
+        assert_eq!(rotation.pool_size(), 1);
+        assert_eq!(rotation.next().unwrap().id.as_ref(), "new");
     }
 
     #[test]

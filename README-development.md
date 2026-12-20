@@ -88,6 +88,7 @@ bash scripts/linux/generate-manifest.sh 1.2.3 dist dist/aura-linux-manifest
 - Windows Squirrel installs automatically check/download app updates in the background and expose `Check for Updates` in tray.
 - Installer details: `docs/windows-installer.md`
 - Windows and macOS use wgpu. The build script compiles `shaders/cores/*.glsl` with Naga on stable Rust. Only [regenerating legacy shader baselines](docs/shader-goldens.md#regenerating-the-baseline) requires the pinned nightly toolchain.
+- See [image mode memory measurements](docs/image-memory.md) for idle RAM, peak usage and switching times.
 - See [shader renderer measurements](docs/renderer-performance.md) for frame times, memory use and test coverage.
 - Linux managed installs automatically check/download verified tarball updates and expose `Check for Updates` in both desktop menus.
 - Linux release and installer details: `docs/linux-installer.md`

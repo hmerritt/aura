@@ -5,6 +5,7 @@ use anyhow::Context;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageFormat, ImageReader};
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 pub fn prepare_for_output(
@@ -35,8 +36,13 @@ pub fn prepare_for_output(
 }
 
 fn build_cache_key(input: &Path, format: OutputFormat, jpeg_quality: u8) -> Result<String> {
-    let bytes = fs::read(input).with_context(|| format!("failed to read {}", input.display()))?;
-    let source_hash = blake3::hash(&bytes).to_hex();
+    let file =
+        fs::File::open(input).with_context(|| format!("failed to open {}", input.display()))?;
+    let mut hasher = blake3::Hasher::new();
+    hasher
+        .update_reader(file)
+        .with_context(|| format!("failed to read {}", input.display()))?;
+    let source_hash = hasher.finalize().to_hex();
     let key = format!("{}:{}:{}", source_hash, format.extension(), jpeg_quality);
     Ok(blake3::hash(key.as_bytes()).to_hex().to_string())
 }
@@ -69,12 +75,16 @@ fn save_output(
 
     match format {
         OutputFormat::Jpg => {
-            let mut file = fs::File::create(output_path)
+            let file = fs::File::create(output_path)
                 .with_context(|| format!("failed to create {}", output_path.display()))?;
-            let mut encoder = JpegEncoder::new_with_quality(&mut file, jpeg_quality);
-            encoder
+            // Batch the encoder's small writes so the decoded image can be released sooner.
+            let mut writer = BufWriter::new(file);
+            JpegEncoder::new_with_quality(&mut writer, jpeg_quality)
                 .encode_image(&image)
                 .with_context(|| format!("failed to write {}", output_path.display()))?;
+            writer
+                .flush()
+                .with_context(|| format!("failed to flush {}", output_path.display()))?;
         }
         OutputFormat::Png => {
             image
@@ -169,6 +179,17 @@ mod tests {
             Some(OutputFormat::Jpg.extension())
         );
         assert!(output.exists());
+    }
+
+    #[test]
+    fn streaming_hash_reuses_existing_cache_keys() {
+        let tmp = tempdir().unwrap();
+        let input = tmp.path().join("input.webp");
+        let bytes = vec![0xA5; 1024 * 1024 + 7];
+        fs::write(&input, &bytes).unwrap();
+        let original_key = format!("{}:jpg:87", blake3::hash(&bytes).to_hex());
+        let key = build_cache_key(&input, OutputFormat::Jpg, 87).unwrap();
+        assert_eq!(key, blake3::hash(original_key.as_bytes()).to_hex().as_str());
     }
 
     #[test]

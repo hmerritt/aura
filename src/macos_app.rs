@@ -130,11 +130,7 @@ pub fn run() {
     let worker = std::thread::Builder::new()
         .name("aura-core".to_string())
         .spawn(move || {
-            let outcome = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .map_err(anyhow::Error::from)
-                .and_then(|runtime| runtime.block_on(crate::run(args, debug_requested)));
+            let outcome = crate::run_on_runtime(args, debug_requested);
             let _ = worker_proxy.send_event(UserEvent::CoreFinished(
                 outcome.map_err(|error| format!("{error:#}")),
             ));

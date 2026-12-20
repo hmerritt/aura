@@ -72,8 +72,7 @@ struct CliOptions {
 }
 
 #[cfg(not(target_os = "macos"))]
-#[tokio::main]
-async fn main() {
+fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let debug_requested = debug_capture::is_debug_requested(&args);
     let _debug_capture = if debug_requested {
@@ -105,7 +104,7 @@ async fn main() {
         );
     }
 
-    if let Err(error) = run(args, debug_requested).await {
+    if let Err(error) = run_on_runtime(args, debug_requested) {
         let _ = writeln!(std::io::stderr(), "fatal error: {error:#}");
         crash_ui::show_fatal_error_dialog(&format!("{error:#}"));
         std::process::exit(1);
@@ -115,6 +114,20 @@ async fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     macos_app::run();
+}
+
+fn run_on_runtime(args: Vec<String>, debug_requested: bool) -> Result<()> {
+    // The main loop runs on the caller and shaders have their own thread.
+    // Prefetch, timers and desktop events don't need a worker per logical CPU.
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+        builder.worker_threads(cpus.min(2));
+    }
+    builder
+        .enable_all()
+        .build()?
+        .block_on(run(args, debug_requested))
 }
 
 async fn run(args: Vec<String>, debug_requested: bool) -> Result<()> {
@@ -198,20 +211,19 @@ async fn run(args: Vec<String>, debug_requested: bool) -> Result<()> {
     let mut sources = build_sources(&config, cache.clone())?;
     let mut state_store = StateStore::new(config.state_file.clone());
 
-    let persisted_state = match state_store.load() {
-        Ok(state) => state,
-        Err(error) => {
-            warn!(error = %error, "failed to load state, starting fresh");
-            PersistedState::default()
-        }
-    };
-
     let initial_candidates = refresh_all_sources(&mut sources).await?;
     let (mut local_images_count, mut remote_images_count) =
         count_images_by_origin(&initial_candidates);
     let mut rotation = RotationManager::new();
     rotation.rebuild_pool(initial_candidates);
-    rotation.restore_state(&persisted_state);
+    let mut last_image_id = {
+        let state = state_store.load().unwrap_or_else(|error| {
+            warn!(error = %error, "failed to load state, starting fresh");
+            PersistedState::default()
+        });
+        rotation.restore_state(&state);
+        state.last_image_id
+    };
     let mut updater_runtime = updater::initialize(&config.updater, relaunch_args.clone());
     let mut updater_event_rx = updater_runtime.take_event_receiver();
     let mut updater_restart_context = updater_runtime.restart_context();
@@ -302,7 +314,6 @@ async fn run(args: Vec<String>, debug_requested: bool) -> Result<()> {
     }
 
     let backend = wallpaper::default_backend();
-    let mut last_image_id = persisted_state.last_image_id.clone();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let mut initial_image_applied = false;
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -518,9 +529,7 @@ async fn run(args: Vec<String>, debug_requested: bool) -> Result<()> {
                                 local_images_count = next_local_count;
                                 session_stats
                                     .set_total_images(local_images_count + remote_images_count);
-                                let merged =
-                                    merge_with_existing_remote_candidates(&rotation, updated);
-                                rotation.rebuild_pool(merged);
+                                rotation.refresh_local(updated);
                                 info!(pool_size = rotation.pool_size(), "local refresh complete before tray switch");
                             }
                             Err(error) => warn!(error = %error, "local refresh failed before tray switch"),
@@ -592,8 +601,7 @@ async fn run(args: Vec<String>, debug_requested: bool) -> Result<()> {
 
                         let (next_local_count, next_remote_count) =
                             count_images_by_origin(&refreshed_candidates);
-                        let mut preserved_state = rotation.export_state();
-                        preserved_state.last_image_id = last_image_id.clone();
+                        let preserved_state = rotation.export_state();
                         rotation.rebuild_pool(refreshed_candidates);
                         rotation.restore_state(&preserved_state);
 
@@ -814,9 +822,7 @@ async fn run(args: Vec<String>, debug_requested: bool) -> Result<()> {
                                 local_images_count = next_local_count;
                                 session_stats
                                     .set_total_images(local_images_count + remote_images_count);
-                                let merged =
-                                    merge_with_existing_remote_candidates(&rotation, updated);
-                                rotation.rebuild_pool(merged);
+                                rotation.refresh_local(updated);
                                 info!(pool_size = rotation.pool_size(), "local refresh complete before timer switch");
                             }
                             Err(error) => warn!(error = %error, "local refresh failed before timer switch"),
@@ -1109,7 +1115,7 @@ where
             .unwrap_or(0);
         b_key
             .cmp(&a_key)
-            .then_with(|| a.sort_key().cmp(b.sort_key()))
+            .then_with(|| a.display_source().cmp(&b.display_source()))
     });
 
     info!(scope = scope, count = candidates.len(), "merged candidates");
@@ -1179,7 +1185,7 @@ async fn try_switch_once(
             output = %processed.display(),
             "wallpaper updated"
         );
-        return Ok(Some(candidate.id));
+        return Ok(Some(candidate.id.to_string()));
     }
 
     Ok(None)
@@ -1225,22 +1231,6 @@ fn count_images_by_origin(candidates: &[ImageCandidate]) -> (u64, u64) {
     }
 
     (local_images_count, remote_images_count)
-}
-
-fn merge_with_existing_remote_candidates(
-    rotation: &RotationManager,
-    mut local_candidates: Vec<ImageCandidate>,
-) -> Vec<ImageCandidate> {
-    let mut seen: HashSet<String> = local_candidates
-        .iter()
-        .map(|candidate| candidate.id.clone())
-        .collect();
-    for candidate in rotation.candidates() {
-        if matches!(candidate.origin, Origin::Rss) && seen.insert(candidate.id.clone()) {
-            local_candidates.push(candidate);
-        }
-    }
-    local_candidates
 }
 
 fn persist_state(
@@ -1601,7 +1591,7 @@ mod tests {
         let mut rotation = RotationManager::new();
         rotation.rebuild_pool(vec![current, next]);
         rotation.restore_state(&PersistedState {
-            remaining_queue: vec!["current".to_string(), "next".to_string()],
+            remaining_queue: vec!["current".into(), "next".into()],
             shown_ids: Vec::new(),
             last_image_id: None,
         });
@@ -1655,11 +1645,7 @@ mod tests {
         let mut rotation = RotationManager::new();
         rotation.rebuild_pool(vec![failed, good, local]);
         rotation.restore_state(&PersistedState {
-            remaining_queue: vec![
-                "failed".to_string(),
-                "good".to_string(),
-                "local".to_string(),
-            ],
+            remaining_queue: vec!["failed".into(), "good".into(), "local".into()],
             shown_ids: Vec::new(),
             last_image_id: None,
         });

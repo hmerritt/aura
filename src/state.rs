@@ -2,12 +2,14 @@ use crate::errors::Result;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PersistedState {
-    pub remaining_queue: Vec<String>,
-    pub shown_ids: Vec<String>,
+    pub remaining_queue: Vec<Arc<str>>,
+    pub shown_ids: Vec<Arc<str>>,
     pub last_image_id: Option<String>,
 }
 
@@ -38,11 +40,41 @@ impl StateStore {
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
         let tmp = self.path.with_extension("tmp");
-        let payload = serde_json::to_string_pretty(state)?;
-        fs::write(&tmp, payload).with_context(|| format!("failed to write {}", tmp.display()))?;
+        {
+            let file = fs::File::create(&tmp)
+                .with_context(|| format!("failed to create {}", tmp.display()))?;
+            let mut writer = BufWriter::new(file);
+            serde_json::to_writer_pretty(&mut writer, state)
+                .with_context(|| format!("failed to write {}", tmp.display()))?;
+            writer
+                .flush()
+                .with_context(|| format!("failed to flush {}", tmp.display()))?;
+        }
         fs::rename(&tmp, &self.path).with_context(|| {
             format!("failed to atomically replace state {}", self.path.display())
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_ids_round_trip_existing_state_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let original = serde_json::json!({
+            "remaining_queue": ["b", "a"],
+            "shown_ids": ["c"],
+            "last_image_id": "c"
+        });
+        fs::write(&path, original.to_string()).unwrap();
+        let store = StateStore::new(path.clone());
+        let state = store.load().unwrap();
+        store.save(&state).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, original);
     }
 }
