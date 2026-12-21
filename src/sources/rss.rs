@@ -456,8 +456,14 @@ pub(crate) mod test_support {
         responses: &Arc<Mutex<HashMap<String, ResponseSpec>>>,
         hits: &Arc<Mutex<HashMap<String, usize>>>,
     ) {
+        // macOS inherits the listener's nonblocking mode, so write_all can
+        // return WouldBlock partway through a large response.
+        stream
+            .set_nonblocking(false)
+            .expect("failed to set test connection to blocking mode");
         let mut buffer = [0_u8; 4096];
         let size = match stream.read(&mut buffer) {
+            Ok(0) => return, // Shutdown wake-up connection.
             Ok(size) => size,
             Err(_) => return,
         };
@@ -498,8 +504,10 @@ pub(crate) mod test_support {
             response.content_type,
             response.declared_length.unwrap_or(response.body.len())
         );
-        let _ = stream.write_all(headers.as_bytes());
-        let _ = stream.write_all(&response.body);
+        stream
+            .write_all(headers.as_bytes())
+            .and_then(|()| stream.write_all(&response.body))
+            .expect("failed to write test HTTP response");
     }
 }
 
