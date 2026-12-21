@@ -92,7 +92,7 @@ image = {
 
 # Shader mode options (used when renderer = "shader")
 shader = {
-  name = "gradient_glossy"         # "gradient_glossy" | "limestone_cave" | "dither_asci_1" | "dither_asci_2" | "dither_warp" | "silk"
+  name = "gradient_glossy"         # "gradient_glossy" | "limestone_cave" | "dither_asci_1" | "dither_asci_2" | "dither_warp" | "pipes" | "silk"
   target_fps = 60                  # 1-999
   resolution = 100                 # 1-100 (% internal shader render resolution; output stays full-screen)
   mouse_enabled = false            # false | true
@@ -107,6 +107,8 @@ updater = {
   feedUrl = "https://github.com/hmerritt/aura/releases/latest/download"
 }
 ```
+
+For a Windows XP–style Pipes wallpaper, set `renderer = "shader"` and choose `name = "pipes"` in the `shader` block. Several glossy pipes grow together on black. When the screen fills, they clear instantly and a new pattern begins.
 
 ---
 

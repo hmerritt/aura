@@ -20,7 +20,7 @@ const RGB_RMSE_MAX: f64 = 0.030;
 const RGB_MAE_MAX: f64 = 0.018;
 const HIGH_ERROR_PIXEL_MAX: f64 = 0.02;
 const HIGH_ERROR_CHANNEL_THRESHOLD: f64 = 0.12;
-const SHADER_NAMES: [&str; 6] = [
+const LEGACY_SHADER_NAMES: [&str; 6] = [
     "dither_asci_1",
     "dither_asci_2",
     "dither_warp",
@@ -472,18 +472,13 @@ fn validate_manifest_header(manifest: &GoldenManifest) -> Result<()> {
 fn validate_manifest(manifest: &GoldenManifest, verify_files: bool) -> Result<()> {
     validate_manifest_header(manifest)?;
     ensure!(
-        manifest.captures.len() == SHADER_NAMES.len() * CAPTURE_CASES.len(),
+        manifest.captures.len() == LEGACY_SHADER_NAMES.len() * CAPTURE_CASES.len(),
         "shader golden manifest must contain exactly 12 captures"
     );
-    ensure!(
-        precompiled::shader_names() == SHADER_NAMES,
-        "embedded shader registry does not match the golden shader set"
-    );
-
     let mut seen = BTreeSet::new();
     for capture in &manifest.captures {
         ensure!(
-            SHADER_NAMES.contains(&capture.shader.as_str()),
+            LEGACY_SHADER_NAMES.contains(&capture.shader.as_str()),
             "unknown shader in golden manifest: {}",
             capture.shader
         );
@@ -808,8 +803,44 @@ fn perceptual_thresholds_reject_geometry_changes() -> Result<()> {
 }
 
 #[test]
-fn golden_manifest_covers_every_shader_and_case() -> Result<()> {
+fn gpu_tests_cover_every_shader_and_legacy_case() -> Result<()> {
+    let mut covered = LEGACY_SHADER_NAMES.to_vec();
+    covered.push("pipes");
+    covered.sort_unstable();
+    assert_eq!(precompiled::shader_names(), covered);
     validate_manifest(&load_manifest()?, true)
+}
+
+// Pipes has no Rust-GPU baseline. Check the silhouette across a reset so
+// changing the colors alone cannot satisfy the new-pattern check.
+fn check_pipes(gpu: &GoldenGpu) -> Result<()> {
+    let shader = current_shader("pipes")?;
+    let silhouette = |time_seconds: f32| -> Result<Vec<bool>> {
+        let case = CaptureCase {
+            time_seconds,
+            frame_index: (time_seconds * 60.0) as u32,
+            ..CAPTURE_CASES[0]
+        };
+        let pixels = gpu.render_portable(shader, case)?;
+        ensure!(
+            pixels.chunks_exact(4).all(|p| p[3] == 255),
+            "pipes: transparent pixels at {time_seconds}s"
+        );
+        Ok(pixels.chunks_exact(4).map(|p| p[..3] != [0; 3]).collect())
+    };
+    let early = silhouette(1.0)?;
+    let full = silhouette(17.95)?;
+    let reset = silhouette(18.0)?;
+    let next = silhouette(19.0)?;
+    let count = |mask: &[bool]| mask.iter().filter(|&&on| on).count();
+    ensure!(count(&early) > 0, "pipes: no initial growth");
+    ensure!(
+        count(&full) > 2 * count(&early),
+        "pipes: scene did not fill"
+    );
+    ensure!(count(&reset) == 0, "pipes: previous cycle still visible");
+    ensure!(count(&next) > 0 && next != early, "pipes: no new pattern");
+    super::wgpu_runtime::check_direct_output(gpu, shader, WIDTH, HEIGHT)
 }
 
 #[test]
@@ -855,7 +886,7 @@ fn portable_shaders_match_legacy_goldens() -> Result<()> {
             failure_root().display()
         );
     }
-    Ok(())
+    check_pipes(&gpu)
 }
 
 #[test]
@@ -874,7 +905,7 @@ fn regenerate_legacy_shader_goldens() -> Result<()> {
     let gpu = GoldenGpu::new()?;
     let mut rendered = Vec::new();
     let mut failures = Vec::new();
-    for shader_name in SHADER_NAMES {
+    for shader_name in LEGACY_SHADER_NAMES {
         let legacy_path = legacy_directory.join(format!("{shader_name}.spv"));
         let legacy_shader = fs::read(&legacy_path).with_context(|| {
             format!(

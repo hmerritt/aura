@@ -1,13 +1,15 @@
 # Shader golden images
 
-Aura's Windows CI renders every portable shader through a windowless D3D12 wgpu pipeline and compares it with images produced by the pre-migration Rust-GPU shaders. The committed baseline is fixed to commit `fb226d6`; Rust-GPU is not part of Aura's normal build or CI toolchain.
+Aura's Windows CI renders every portable shader through a windowless D3D12 wgpu pipeline. It compares the six migrated shaders with images produced by the original Rust-GPU shaders at commit `fb226d6`. Rust-GPU is not part of Aura's normal build or CI toolchain.
 
-The suite captures two 128×128 `Rgba8Unorm` frames per shader:
+The suite captures two 128×128 `Rgba8Unorm` frames per migrated shader:
 
 - `initial`: time 0, frame 0, mouse disabled at `(0, 0)`.
 - `animated`: time 3.25 seconds, frame 195, mouse enabled at `(96, 40)`.
 
 Every frame must have luma SSIM of at least 0.985, RGB RMSE no greater than 0.030, RGB mean absolute error no greater than 0.018, no more than 2% of pixels with a channel error above 0.12, and an exact alpha channel. Failures write the current frame, baseline frame, and an amplified difference image to `target/shader-golden-failures`.
+
+Pipes was added after the migration. The same GPU test checks its growth, opaque output, instant reset and change of pattern between cycles without adding images to the legacy baseline.
 
 The suite also compares the final full-resolution frame against the previous two-pass renderer for every shader. It uses a virtual desktop offset and mouse input with both linear and sRGB targets. The direct path must preserve the vertical flip and stay within one code value per channel to allow for sRGB rounding.
 
